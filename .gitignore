@@ -1,0 +1,18 @@
+# Personal generated outputs (never commit personal study prompts)
+study-coach-prompt.md
+*-prompt.md
+
+# Secrets & environment files
+.env
+.env.*
+*.pem
+*.key
+*.p12
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/

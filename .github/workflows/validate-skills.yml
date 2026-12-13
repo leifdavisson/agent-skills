@@ -1,0 +1,84 @@
+name: Validate Skills
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate skill frontmatter, relative links, hygiene, and line endings
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          import re
+          import sys
+
+          root = pathlib.Path(".")
+          errors = []
+
+          skills_dir = root / "skills"
+          if not skills_dir.is_dir():
+              errors.append("Missing skills/ directory.")
+          else:
+              skill_dirs = sorted(p for p in skills_dir.iterdir() if p.is_dir())
+              if not skill_dirs:
+                  errors.append("No skill directories found under skills/.")
+              for sdir in skill_dirs:
+                  skill_md = sdir / "SKILL.md"
+                  if not skill_md.is_file():
+                      errors.append(f"{sdir}: missing SKILL.md")
+                      continue
+                  text = skill_md.read_text(encoding="utf-8")
+                  fm_match = re.match(r"^---\n(.*?)\n---\n", text, re.DOTALL)
+                  if not fm_match:
+                      errors.append(f"{skill_md}: missing or malformed YAML frontmatter")
+                      continue
+                  fm = fm_match.group(1)
+                  name_m = re.search(r"^name:\s*([a-z0-9-]+)\s*$", fm, re.MULTILINE)
+                  if not name_m:
+                      errors.append(f"{skill_md}: missing valid lowercase-hyphenated 'name' in frontmatter")
+                  elif name_m.group(1) != sdir.name:
+                      errors.append(f"{skill_md}: frontmatter name '{name_m.group(1)}' != directory '{sdir.name}'")
+                  if not re.search(r"^description:\s*\S+", fm, re.MULTILINE):
+                      errors.append(f"{skill_md}: missing 'description' in frontmatter")
+
+          # Check relative Markdown links, local path leaks, private IPs, and CRLF
+          link_rx = re.compile(r"\[[^\]]+\]\((\./[^)#]+)")
+          leak_rx = re.compile(
+              r"(/home/[A-Za-z0-9._-]+|C:\\Users\\|file:///|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|BW_SESSION)",
+              re.IGNORECASE,
+          )
+
+          for path in root.rglob("*"):
+              if not path.is_file() or ".git" in path.parts or ".github" in path.parts:
+                  continue
+              raw = path.read_bytes()
+              if b"\r\n" in raw:
+                  errors.append(f"{path}: contains CRLF line endings (use LF)")
+              text = raw.decode("utf-8", errors="ignore")
+              for idx, line in enumerate(text.splitlines(), 1):
+                  if leak_rx.search(line):
+                      errors.append(f"{path}:{idx}: possible local path, private IP, or secret leak")
+              if path.suffix.lower() == ".md":
+                  for m in link_rx.finditer(text):
+                      target = (path.parent / m.group(1)).resolve()
+                      if not target.exists():
+                          errors.append(f"{path}: broken relative link '{m.group(1)}'")
+
+          if errors:
+              print("Validation FAILED:")
+              for err in errors:
+                  print(f"  - {err}")
+              sys.exit(1)
+
+          print("All skill validation checks passed.")
+          PY
